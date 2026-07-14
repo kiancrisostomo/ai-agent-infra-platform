@@ -1,0 +1,179 @@
+# ─────────────────────────────────────────────────────────────
+# Kairox — Local Development Stack
+# ─────────────────────────────────────────────────────────────
+# Usage:
+#   docker compose up -d          # Start all services
+#   docker compose up -d postgres  # Start just Postgres
+#   docker compose down            # Stop all services
+#   docker compose down -v         # Stop and remove volumes
+# ─────────────────────────────────────────────────────────────
+
+name: kairox-dev
+
+services:
+  # ─── PostgreSQL 16 ────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: kairox-postgres
+    environment:
+      POSTGRES_DB: kairox
+      POSTGRES_USER: kairox
+      POSTGRES_PASSWORD: kairox_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kairox -d kairox"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kairox
+
+  # ─── Redis 7 (DragonflyDB substitute for dev) ────────────
+  redis:
+    image: redis:7-alpine
+    container_name: kairox-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - kairox
+
+  # ─── Qdrant (Vector Database) ────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    container_name: kairox-qdrant
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kairox
+
+  # ─── Redpanda (Kafka-compatible event streaming) ─────────
+  redpanda:
+    image: redpandadata/redpanda:v24.3.1
+    container_name: kairox-redpanda
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --smp 1
+      - --memory 512M
+      - --mode dev-container
+      - --default-log-level=warn
+    ports:
+      - "19092:19092"  # Kafka API
+      - "18082:18082"  # Pandaproxy (REST)
+      - "18081:18081"  # Schema Registry
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kairox
+
+  # ─── Redpanda Console (Kafka UI) ────────────────────────
+  redpanda-console:
+    image: redpandadata/console:v2.8.0
+    container_name: kairox-redpanda-console
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      CONFIG_FILEPATH: ""
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SCHEMAREGISTRY_ENABLED: "true"
+      KAFKA_SCHEMAREGISTRY_URLS: http://redpanda:8081
+    ports:
+      - "8484:8080"
+    networks:
+      - kairox
+
+  # ─── ClickHouse (Analytics / Events) ─────────────────────
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.12
+    container_name: kairox-clickhouse
+    environment:
+      CLICKHOUSE_DB: kairox_analytics
+      CLICKHOUSE_USER: kairox
+      CLICKHOUSE_PASSWORD: kairox_dev_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"   # HTTP
+      - "9000:9000"   # Native
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kairox
+
+  # ─── Temporal Server ─────────────────────────────────────
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    container_name: kairox-temporal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: kairox
+      POSTGRES_PWD: kairox_dev_password
+      POSTGRES_SEEDS: postgres
+      DYNAMIC_CONFIG_FILE_PATH: ""
+    ports:
+      - "7233:7233"   # Temporal gRPC
+    networks:
+      - kairox
+
+  # ─── Temporal UI ─────────────────────────────────────────
+  temporal-ui:
+    image: temporalio/ui:2.32.0
+    container_name: kairox-temporal-ui
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "8080:8080"
+    networks:
+      - kairox
+
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:
+  redpanda_data:
+  clickhouse_data:
+
+networks:
+  kairox:
+    driver: bridge

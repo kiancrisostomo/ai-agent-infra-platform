@@ -1,0 +1,220 @@
+syntax = "proto3";
+
+package kairox.v1;
+
+option go_package = "github.com/kairox/kairox/proto/kairox/v1;kairoxv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+import "kairox/v1/common.proto";
+
+// ─────────────────────────────────────────────────────────────
+// Memory Service
+// Internal gRPC service for agent memory operations.
+// Handles all four memory tiers: working, episodic, semantic, procedural.
+// ─────────────────────────────────────────────────────────────
+
+service MemoryService {
+  // Stores a new memory entry.
+  rpc CreateMemory(CreateMemoryRequest) returns (MemoryEntry);
+
+  // Retrieves a single memory entry by ID.
+  rpc GetMemory(GetMemoryRequest) returns (MemoryEntry);
+
+  // Lists memory entries with optional filters.
+  rpc ListMemory(ListMemoryRequest) returns (ListMemoryResponse);
+
+  // Performs vector similarity search across memory.
+  rpc SearchMemory(SearchMemoryRequest) returns (SearchMemoryResponse);
+
+  // Updates a memory entry (content, importance, metadata).
+  rpc UpdateMemory(UpdateMemoryRequest) returns (MemoryEntry);
+
+  // Deletes a memory entry.
+  rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+
+  // Bulk import memory entries (for knowledge base ingestion).
+  rpc BulkCreateMemory(BulkCreateMemoryRequest) returns (BulkCreateMemoryResponse);
+
+  // Triggers memory consolidation (tier promotion).
+  rpc ConsolidateMemory(ConsolidateMemoryRequest) returns (ConsolidateMemoryResponse);
+
+  // Records a memory access (updates access_count and last_accessed).
+  rpc RecordAccess(RecordAccessRequest) returns (RecordAccessResponse);
+}
+
+// ─── Enums ────────────────────────────────────────────────
+
+enum MemoryTier {
+  MEMORY_TIER_UNSPECIFIED = 0;
+  MEMORY_TIER_WORKING = 1;
+  MEMORY_TIER_EPISODIC = 2;
+  MEMORY_TIER_SEMANTIC = 3;
+  MEMORY_TIER_PROCEDURAL = 4;
+}
+
+// ─── Memory Entry ─────────────────────────────────────────
+
+message MemoryEntry {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  string session_id = 4;  // Empty for non-session-scoped memory
+  MemoryTier tier = 5;
+  string namespace = 6;
+  google.protobuf.Struct content = 7;
+  float importance = 8;
+  int32 access_count = 9;
+  google.protobuf.Timestamp last_accessed = 10;
+  google.protobuf.Timestamp expires_at = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+  google.protobuf.Struct metadata = 14;
+}
+
+// ─── Create ───────────────────────────────────────────────
+
+message CreateMemoryRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  string session_id = 3;
+  MemoryTier tier = 4;
+  string namespace = 5;
+  google.protobuf.Struct content = 6;
+  float importance = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  google.protobuf.Struct metadata = 9;
+  // If true, the service will generate an embedding for the content.
+  bool auto_embed = 10;
+}
+
+// ─── Get ──────────────────────────────────────────────────
+
+message GetMemoryRequest {
+  TenantContext context = 1;
+  string memory_id = 2;
+}
+
+// ─── List ─────────────────────────────────────────────────
+
+message ListMemoryRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  PaginationRequest pagination = 3;
+  optional MemoryTier tier_filter = 4;
+  optional string namespace_filter = 5;
+  optional string session_id_filter = 6;
+  optional float min_importance = 7;
+}
+
+message ListMemoryResponse {
+  repeated MemoryEntry entries = 1;
+  PaginationResponse pagination = 2;
+}
+
+// ─── Search ───────────────────────────────────────────────
+
+message SearchMemoryRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  // Natural language query — will be embedded by the service.
+  string query = 3;
+  // Pre-computed embedding (alternative to query text).
+  repeated float query_embedding = 4;
+  int32 limit = 5;
+  optional MemoryTier tier_filter = 6;
+  optional string namespace_filter = 7;
+  optional float min_importance = 8;
+  // Minimum similarity score threshold (0.0 to 1.0).
+  optional float min_score = 9;
+}
+
+message SearchMemoryResponse {
+  repeated SearchResult results = 1;
+}
+
+message SearchResult {
+  MemoryEntry entry = 1;
+  // Cosine similarity score (0.0 to 1.0).
+  float score = 2;
+}
+
+// ─── Update ───────────────────────────────────────────────
+
+message UpdateMemoryRequest {
+  TenantContext context = 1;
+  string memory_id = 2;
+  optional google.protobuf.Struct content = 3;
+  optional float importance = 4;
+  optional google.protobuf.Struct metadata = 5;
+  optional google.protobuf.Timestamp expires_at = 6;
+  // Re-generate embedding if content changed.
+  bool re_embed = 7;
+}
+
+// ─── Delete ───────────────────────────────────────────────
+
+message DeleteMemoryRequest {
+  TenantContext context = 1;
+  string memory_id = 2;
+}
+
+message DeleteMemoryResponse {}
+
+// ─── Bulk ─────────────────────────────────────────────────
+
+message BulkCreateMemoryRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  repeated BulkMemoryItem items = 3;
+  // If true, generate embeddings for all items.
+  bool auto_embed = 4;
+}
+
+message BulkMemoryItem {
+  MemoryTier tier = 1;
+  string namespace = 2;
+  google.protobuf.Struct content = 3;
+  float importance = 4;
+  google.protobuf.Struct metadata = 5;
+}
+
+message BulkCreateMemoryResponse {
+  int32 created_count = 1;
+  int32 failed_count = 2;
+  repeated BulkError errors = 3;
+}
+
+message BulkError {
+  int32 index = 1;
+  string message = 2;
+}
+
+// ─── Consolidation ────────────────────────────────────────
+
+message ConsolidateMemoryRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  MemoryTier source_tier = 3;
+  MemoryTier target_tier = 4;
+  // Only consolidate entries older than this.
+  google.protobuf.Timestamp older_than = 5;
+  // Minimum importance threshold for promotion.
+  float min_importance = 6;
+}
+
+message ConsolidateMemoryResponse {
+  string run_id = 1;
+  int32 entries_processed = 2;
+  int32 entries_promoted = 3;
+  int32 entries_discarded = 4;
+}
+
+// ─── Access Tracking ──────────────────────────────────────
+
+message RecordAccessRequest {
+  TenantContext context = 1;
+  repeated string memory_ids = 2;
+}
+
+message RecordAccessResponse {}

@@ -1,0 +1,317 @@
+syntax = "proto3";
+
+package kairox.v1;
+
+option go_package = "github.com/kairox/kairox/proto/kairox/v1;kairoxv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+import "kairox/v1/common.proto";
+
+// ─────────────────────────────────────────────────────────────
+// Agent Runtime Service
+// Internal gRPC service for agent and session management.
+// Called by the API Gateway; not exposed directly to customers.
+// ─────────────────────────────────────────────────────────────
+
+service AgentService {
+  // Creates a new agent configuration.
+  rpc CreateAgent(CreateAgentRequest) returns (Agent);
+
+  // Retrieves an agent by ID.
+  rpc GetAgent(GetAgentRequest) returns (Agent);
+
+  // Lists agents for a tenant, with optional filters.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse);
+
+  // Updates an existing agent's configuration.
+  rpc UpdateAgent(UpdateAgentRequest) returns (Agent);
+
+  // Soft-deletes an agent. Running sessions are cancelled.
+  rpc DeleteAgent(DeleteAgentRequest) returns (DeleteAgentResponse);
+
+  // Creates a new versioned snapshot of an agent config.
+  rpc CreateAgentVersion(CreateAgentVersionRequest) returns (AgentVersion);
+}
+
+service SessionService {
+  // Creates and starts a new agent session.
+  rpc CreateSession(CreateSessionRequest) returns (Session);
+
+  // Retrieves a session by ID.
+  rpc GetSession(GetSessionRequest) returns (Session);
+
+  // Lists sessions for an agent.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+
+  // Sends a human-in-the-loop message to a waiting session.
+  rpc SendMessage(SendMessageRequest) returns (Session);
+
+  // Cancels a running or waiting session.
+  rpc CancelSession(CancelSessionRequest) returns (Session);
+
+  // Resumes a suspended session from its checkpoint.
+  rpc ResumeSession(ResumeSessionRequest) returns (Session);
+
+  // Lists execution steps for a session (the trace).
+  rpc ListSteps(ListStepsRequest) returns (ListStepsResponse);
+
+  // Streams real-time execution events from a running session.
+  rpc StreamSession(StreamSessionRequest) returns (stream SessionEvent);
+}
+
+// ─── Agent Messages ───────────────────────────────────────
+
+enum AgentStatus {
+  AGENT_STATUS_UNSPECIFIED = 0;
+  AGENT_STATUS_DRAFT = 1;
+  AGENT_STATUS_ACTIVE = 2;
+  AGENT_STATUS_DEPRECATED = 3;
+  AGENT_STATUS_ARCHIVED = 4;
+}
+
+message Agent {
+  string id = 1;
+  string project_id = 2;
+  string tenant_id = 3;
+  string name = 4;
+  string version = 5;
+  google.protobuf.Struct config = 6;
+  AgentStatus status = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message AgentVersion {
+  string id = 1;
+  string agent_id = 2;
+  string version = 3;
+  google.protobuf.Struct config = 4;
+  string changelog = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message CreateAgentRequest {
+  TenantContext context = 1;
+  string name = 2;
+  string project_id = 3;
+  google.protobuf.Struct config = 4;
+}
+
+message GetAgentRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+}
+
+message ListAgentsRequest {
+  TenantContext context = 1;
+  PaginationRequest pagination = 2;
+  optional AgentStatus status_filter = 3;
+  optional string project_id = 4;
+}
+
+message ListAgentsResponse {
+  repeated Agent agents = 1;
+  PaginationResponse pagination = 2;
+}
+
+message UpdateAgentRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  // Fields to update. Only set fields are applied (patch semantics).
+  optional string name = 3;
+  optional google.protobuf.Struct config = 4;
+  optional AgentStatus status = 5;
+}
+
+message DeleteAgentRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+}
+
+message DeleteAgentResponse {}
+
+message CreateAgentVersionRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  string version = 3;
+  string changelog = 4;
+}
+
+// ─── Session Messages ─────────────────────────────────────
+
+enum SessionState {
+  SESSION_STATE_UNSPECIFIED = 0;
+  SESSION_STATE_CREATED = 1;
+  SESSION_STATE_RUNNING = 2;
+  SESSION_STATE_WAITING = 3;
+  SESSION_STATE_SUSPENDED = 4;
+  SESSION_STATE_COMPLETED = 5;
+  SESSION_STATE_FAILED = 6;
+  SESSION_STATE_CANCELLED = 7;
+}
+
+message Session {
+  string id = 1;
+  string agent_id = 2;
+  string tenant_id = 3;
+  SessionState state = 4;
+  google.protobuf.Struct input = 5;
+  google.protobuf.Struct output = 6;
+  TokenUsage token_usage = 7;
+  ErrorDetail error = 8;
+  string parent_session_id = 9;
+  google.protobuf.Struct metadata = 10;
+  google.protobuf.Timestamp started_at = 11;
+  google.protobuf.Timestamp completed_at = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+message CreateSessionRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  google.protobuf.Struct input = 3;
+  google.protobuf.Struct metadata = 4;
+}
+
+message GetSessionRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+}
+
+message ListSessionsRequest {
+  TenantContext context = 1;
+  string agent_id = 2;
+  PaginationRequest pagination = 3;
+  optional SessionState state_filter = 4;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+  PaginationResponse pagination = 2;
+}
+
+message SendMessageRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+  string content = 3;
+  google.protobuf.Struct metadata = 4;
+}
+
+message CancelSessionRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+  string reason = 3;
+}
+
+message ResumeSessionRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+}
+
+// ─── Step Messages ────────────────────────────────────────
+
+enum StepType {
+  STEP_TYPE_UNSPECIFIED = 0;
+  STEP_TYPE_LLM_CALL = 1;
+  STEP_TYPE_TOOL_CALL = 2;
+  STEP_TYPE_MEMORY_READ = 3;
+  STEP_TYPE_MEMORY_WRITE = 4;
+  STEP_TYPE_HUMAN_INPUT = 5;
+  STEP_TYPE_DECISION = 6;
+  STEP_TYPE_GUARDRAIL_CHECK = 7;
+  STEP_TYPE_CHECKPOINT = 8;
+}
+
+message Step {
+  string id = 1;
+  string session_id = 2;
+  int32 sequence_num = 3;
+  StepType type = 4;
+  google.protobuf.Struct input = 5;
+  google.protobuf.Struct output = 6;
+  int32 duration_ms = 7;
+  TokenUsage token_usage = 8;
+  ErrorDetail error = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message ListStepsRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+  PaginationRequest pagination = 3;
+}
+
+message ListStepsResponse {
+  repeated Step steps = 1;
+  PaginationResponse pagination = 2;
+}
+
+// ─── Streaming ────────────────────────────────────────────
+
+message StreamSessionRequest {
+  TenantContext context = 1;
+  string session_id = 2;
+}
+
+message SessionEvent {
+  string session_id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+
+  oneof event {
+    ThinkingEvent thinking = 3;
+    ToolCallEvent tool_call = 4;
+    ToolResultEvent tool_result = 5;
+    MessageEvent message = 6;
+    MemoryEvent memory = 7;
+    StateChangeEvent state_change = 8;
+    ErrorEvent error = 9;
+    DoneEvent done = 10;
+  }
+}
+
+message ThinkingEvent {
+  string content = 1;
+}
+
+message ToolCallEvent {
+  string tool_name = 1;
+  google.protobuf.Struct input = 2;
+  string step_id = 3;
+}
+
+message ToolResultEvent {
+  string tool_name = 1;
+  google.protobuf.Struct output = 2;
+  string step_id = 3;
+  int32 duration_ms = 4;
+}
+
+message MessageEvent {
+  string content = 1;
+  // If true, this is a partial streaming chunk; if false, it's complete.
+  bool is_partial = 2;
+}
+
+message MemoryEvent {
+  string operation = 1;  // "read" or "write"
+  string tier = 2;
+  string namespace = 3;
+}
+
+message StateChangeEvent {
+  SessionState previous_state = 1;
+  SessionState new_state = 2;
+}
+
+message ErrorEvent {
+  string code = 1;
+  string message = 2;
+  bool is_retryable = 3;
+}
+
+message DoneEvent {
+  TokenUsage total_usage = 1;
+  int32 total_steps = 2;
+  int32 duration_ms = 3;
+}

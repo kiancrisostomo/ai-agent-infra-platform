@@ -1,0 +1,1196 @@
+openapi: 3.1.0
+info:
+  title: Kairox API
+  version: 1.0.0
+  description: |
+    The Kairox API provides infrastructure for building, deploying, and scaling
+    production AI agents. This API covers agent management, session execution,
+    memory operations, tool registration, and usage analytics.
+
+    ## Authentication
+    All API requests require an API key passed via the `X-API-Key` header.
+    Keys are prefixed with `kx_live_` (production) or `kx_test_` (development).
+
+    ## Rate Limiting
+    Rate limits are communicated via response headers:
+    - `X-RateLimit-Limit` — Max requests per minute
+    - `X-RateLimit-Remaining` — Remaining requests
+    - `X-RateLimit-Reset` — Unix timestamp when the limit resets
+
+    ## Pagination
+    List endpoints use cursor-based pagination with `cursor` and `limit` parameters.
+    Responses include `has_more` and `next_cursor` fields.
+
+    ## Idempotency
+    POST and PATCH requests accept an `Idempotency-Key` header for safe retries.
+  contact:
+    name: Kairox Engineering
+    url: https://kairox.com
+    email: engineering@kairox.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.kairox.com/v1
+    description: Production
+  - url: http://localhost:8080/v1
+    description: Local development
+
+security:
+  - ApiKeyAuth: []
+
+tags:
+  - name: Agents
+    description: Create and manage AI agents
+  - name: Sessions
+    description: Run agent sessions and interact with running agents
+  - name: Memory
+    description: Store, search, and manage agent memory
+  - name: Tools
+    description: Register and manage agent tools
+  - name: Usage
+    description: Track token usage and costs
+
+# ─────────────────────────────────────────────────────────────
+# Paths
+# ─────────────────────────────────────────────────────────────
+
+paths:
+  # ─── Agents ──────────────────────────────────────────────
+
+  /agents:
+    post:
+      operationId: createAgent
+      tags: [Agents]
+      summary: Create an agent
+      description: Creates a new agent with the specified configuration.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentCreate'
+      responses:
+        '201':
+          description: Agent created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+    get:
+      operationId: listAgents
+      tags: [Agents]
+      summary: List agents
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/AgentStatus'
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of agents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, has_more]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Agent'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /agents/{agent_id}:
+    get:
+      operationId: getAgent
+      tags: [Agents]
+      summary: Get an agent
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      operationId: updateAgent
+      tags: [Agents]
+      summary: Update an agent
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentUpdate'
+      responses:
+        '200':
+          description: Agent updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      operationId: deleteAgent
+      tags: [Agents]
+      summary: Delete an agent
+      description: Soft-deletes an agent. Active sessions will be cancelled.
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '204':
+          description: Agent deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─── Sessions ────────────────────────────────────────────
+
+  /agents/{agent_id}/sessions:
+    post:
+      operationId: createSession
+      tags: [Sessions]
+      summary: Start a new session
+      description: |
+        Creates and starts a new agent session. The agent will begin processing
+        the input immediately. Use the stream endpoint to receive real-time updates.
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreate'
+      responses:
+        '201':
+          description: Session created and started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+    get:
+      operationId: listSessions
+      tags: [Sessions]
+      summary: List sessions for an agent
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/SessionState'
+      responses:
+        '200':
+          description: List of sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, has_more]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+
+  /sessions/{session_id}:
+    get:
+      operationId: getSession
+      tags: [Sessions]
+      summary: Get session details
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sessions/{session_id}/messages:
+    post:
+      operationId: sendMessage
+      tags: [Sessions]
+      summary: Send a message to a running session
+      description: |
+        Sends a human-in-the-loop message to a session that is in the 'waiting' state.
+        The agent will resume processing with this input.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  description: The message content
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Message delivered, session resumed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '409':
+          description: Session is not in a waiting state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{session_id}/cancel:
+    post:
+      operationId: cancelSession
+      tags: [Sessions]
+      summary: Cancel a running session
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '409':
+          description: Session is already completed or cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{session_id}/steps:
+    get:
+      operationId: listSteps
+      tags: [Sessions]
+      summary: Get execution trace
+      description: Returns the ordered list of steps (LLM calls, tool calls, etc.) for a session.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Execution trace
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, has_more]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Step'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+
+  # ─── Memory ──────────────────────────────────────────────
+
+  /agents/{agent_id}/memory:
+    post:
+      operationId: createMemory
+      tags: [Memory]
+      summary: Store a memory entry
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryCreate'
+      responses:
+        '201':
+          description: Memory stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryEntry'
+
+    get:
+      operationId: listMemory
+      tags: [Memory]
+      summary: Query memory entries
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: tier
+          in: query
+          schema:
+            $ref: '#/components/schemas/MemoryTier'
+        - name: namespace
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Memory entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, has_more]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MemoryEntry'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+
+  /agents/{agent_id}/memory/search:
+    post:
+      operationId: searchMemory
+      tags: [Memory]
+      summary: Semantic search over agent memory
+      description: |
+        Performs vector similarity search across the agent's memory.
+        Returns the most relevant entries ranked by semantic similarity.
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemorySearchRequest'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MemorySearchResult'
+
+  /agents/{agent_id}/memory/{memory_id}:
+    delete:
+      operationId: deleteMemory
+      tags: [Memory]
+      summary: Delete a memory entry
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: memory_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Memory deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─── Tools ───────────────────────────────────────────────
+
+  /tools:
+    post:
+      operationId: createTool
+      tags: [Tools]
+      summary: Register a tool
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCreate'
+      responses:
+        '201':
+          description: Tool registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tool'
+
+    get:
+      operationId: listTools
+      tags: [Tools]
+      summary: List tools
+      description: Lists tools registered by the tenant plus public marketplace tools.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: include_public
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: List of tools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, has_more]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Tool'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type: string
+
+  # ─── Usage ───────────────────────────────────────────────
+
+  /usage:
+    get:
+      operationId: getUsage
+      tags: [Usage]
+      summary: Get usage summary
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Usage summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usage'
+
+  /usage/breakdown:
+    get:
+      operationId: getUsageBreakdown
+      tags: [Usage]
+      summary: Get usage breakdown by agent and model
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [agent, model, day]
+            default: agent
+      responses:
+        '200':
+          description: Usage breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageBreakdown'
+
+# ─────────────────────────────────────────────────────────────
+# Components
+# ─────────────────────────────────────────────────────────────
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        API key for authentication. Format: `kx_live_<random>` (production)
+        or `kx_test_<random>` (development).
+
+  parameters:
+    AgentId:
+      name: agent_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Unique agent identifier
+
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Unique session identifier
+
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+      description: Pagination cursor from a previous response
+
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Maximum number of items to return
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema:
+        type: string
+      description: Unique key for idempotent request handling (recommended for POST/PATCH)
+
+  # ─── Schemas ─────────────────────────────────────────────
+
+  schemas:
+    # ─── Agent ─────────────────────────────────────────────
+
+    AgentStatus:
+      type: string
+      enum: [draft, active, deprecated, archived]
+
+    AgentCreate:
+      type: object
+      required: [name, model]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: research-assistant
+        project_id:
+          type: string
+          format: uuid
+        model:
+          type: string
+          description: "Model identifier in provider/model format"
+          example: anthropic/claude-sonnet-4
+        system_prompt:
+          type: string
+          maxLength: 32768
+        tools:
+          type: array
+          items:
+            type: string
+          example: [web_search, document_reader]
+        memory:
+          type: object
+          properties:
+            episodic:
+              type: boolean
+              default: false
+            semantic:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  default: false
+                namespace:
+                  type: string
+            procedural:
+              type: boolean
+              default: false
+        guardrails:
+          type: object
+          properties:
+            max_tokens_per_turn:
+              type: integer
+              default: 4096
+            max_steps:
+              type: integer
+              default: 50
+            max_cost_usd:
+              type: number
+              format: float
+              description: Maximum cost in USD before session is terminated
+        model_params:
+          type: object
+          properties:
+            temperature:
+              type: number
+              format: float
+              minimum: 0
+              maximum: 2
+              default: 0.7
+            max_tokens:
+              type: integer
+              default: 4096
+
+    AgentUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+        system_prompt:
+          type: string
+        tools:
+          type: array
+          items:
+            type: string
+        memory:
+          type: object
+        guardrails:
+          type: object
+        model_params:
+          type: object
+        status:
+          $ref: '#/components/schemas/AgentStatus'
+
+    Agent:
+      type: object
+      required: [id, name, model, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: string
+          example: "0.1.0"
+        model:
+          type: string
+        system_prompt:
+          type: string
+        tools:
+          type: array
+          items:
+            type: string
+        memory:
+          type: object
+        guardrails:
+          type: object
+        model_params:
+          type: object
+        status:
+          $ref: '#/components/schemas/AgentStatus'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    # ─── Session ───────────────────────────────────────────
+
+    SessionState:
+      type: string
+      enum: [created, running, waiting, suspended, completed, failed, cancelled]
+
+    SessionCreate:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: object
+          required: [message]
+          properties:
+            message:
+              type: string
+              description: Initial message to the agent
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+        stream:
+          type: boolean
+          default: false
+          description: If true, response will be SSE stream
+
+    Session:
+      type: object
+      required: [id, agent_id, state, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/SessionState'
+        input:
+          type: object
+        output:
+          type: object
+          nullable: true
+          properties:
+            message:
+              type: string
+            artifacts:
+              type: array
+              items:
+                type: object
+        error:
+          type: object
+          nullable: true
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+        token_usage:
+          $ref: '#/components/schemas/TokenUsage'
+        parent_session_id:
+          type: string
+          format: uuid
+          nullable: true
+        metadata:
+          type: object
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    TokenUsage:
+      type: object
+      properties:
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+        cost_usd:
+          type: number
+          format: float
+
+    # ─── Step ──────────────────────────────────────────────
+
+    Step:
+      type: object
+      required: [id, session_id, sequence_num, type, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        sequence_num:
+          type: integer
+        type:
+          type: string
+          enum: [llm_call, tool_call, memory_read, memory_write, human_input, decision, guardrail_check, checkpoint]
+        input:
+          type: object
+        output:
+          type: object
+          nullable: true
+        duration_ms:
+          type: integer
+          nullable: true
+        token_usage:
+          $ref: '#/components/schemas/TokenUsage'
+        error:
+          type: object
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    # ─── Memory ────────────────────────────────────────────
+
+    MemoryTier:
+      type: string
+      enum: [working, episodic, semantic, procedural]
+
+    MemoryCreate:
+      type: object
+      required: [tier, content]
+      properties:
+        tier:
+          $ref: '#/components/schemas/MemoryTier'
+        content:
+          type: object
+          description: Tier-specific content payload
+        namespace:
+          type: string
+          default: default
+        importance:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          default: 0.5
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        metadata:
+          type: object
+
+    MemoryEntry:
+      type: object
+      required: [id, agent_id, tier, content, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+          nullable: true
+        tier:
+          $ref: '#/components/schemas/MemoryTier'
+        namespace:
+          type: string
+        content:
+          type: object
+        importance:
+          type: number
+          format: float
+        access_count:
+          type: integer
+        last_accessed:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        metadata:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+
+    MemorySearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          description: Natural language search query
+        tier:
+          $ref: '#/components/schemas/MemoryTier'
+        namespace:
+          type: string
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+        min_importance:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+
+    MemorySearchResult:
+      type: object
+      required: [entry, score]
+      properties:
+        entry:
+          $ref: '#/components/schemas/MemoryEntry'
+        score:
+          type: number
+          format: float
+          description: Similarity score (0.0 to 1.0)
+
+    # ─── Tool ──────────────────────────────────────────────
+
+    ToolCreate:
+      type: object
+      required: [name, input_schema]
+      properties:
+        name:
+          type: string
+          example: web_search
+        version:
+          type: string
+          default: "1.0.0"
+        description:
+          type: string
+        input_schema:
+          type: object
+          description: JSON Schema for tool input validation
+        output_schema:
+          type: object
+        endpoint_url:
+          type: string
+          format: uri
+        auth_config:
+          type: object
+        sandbox:
+          type: boolean
+          default: false
+        timeout_ms:
+          type: integer
+          default: 30000
+        is_public:
+          type: boolean
+          default: false
+
+    Tool:
+      type: object
+      required: [id, name, input_schema, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        input_schema:
+          type: object
+        output_schema:
+          type: object
+        endpoint_url:
+          type: string
+          format: uri
+        sandbox:
+          type: boolean
+        timeout_ms:
+          type: integer
+        is_public:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    # ─── Usage ─────────────────────────────────────────────
+
+    Usage:
+      type: object
+      properties:
+        total_sessions:
+          type: integer
+        total_tokens:
+          type: integer
+        total_cost_usd:
+          type: number
+          format: float
+        period:
+          type: object
+          properties:
+            start:
+              type: string
+              format: date
+            end:
+              type: string
+              format: date
+
+    UsageBreakdown:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              group:
+                type: string
+                description: Agent name, model name, or date depending on group_by
+              sessions:
+                type: integer
+              input_tokens:
+                type: integer
+              output_tokens:
+                type: integer
+              total_tokens:
+                type: integer
+              cost_usd:
+                type: number
+                format: float
+        period:
+          type: object
+          properties:
+            start:
+              type: string
+              format: date
+            end:
+              type: string
+              format: date
+
+    # ─── Error (RFC 7807) ──────────────────────────────────
+
+    Error:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI identifying the error type
+          example: https://api.kairox.com/errors/not-found
+        title:
+          type: string
+          description: Human-readable error summary
+          example: Resource not found
+        status:
+          type: integer
+          description: HTTP status code
+          example: 404
+        detail:
+          type: string
+          description: Human-readable explanation
+          example: Agent with id 'abc-123' was not found
+        instance:
+          type: string
+          format: uri
+          description: URI identifying this specific occurrence
+
+  # ─── Reusable Responses ──────────────────────────────────
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            type: https://api.kairox.com/errors/bad-request
+            title: Bad Request
+            status: 400
+            detail: "Field 'name' is required"
+
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            type: https://api.kairox.com/errors/unauthorized
+            title: Unauthorized
+            status: 401
+            detail: "Invalid API key"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Conflict:
+      description: Resource already exists
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        X-RateLimit-Limit:
+          schema:
+            type: integer
+        X-RateLimit-Remaining:
+          schema:
+            type: integer
+        X-RateLimit-Reset:
+          schema:
+            type: integer
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            type: https://api.kairox.com/errors/rate-limited
+            title: Rate Limit Exceeded
+            status: 429
+            detail: "Rate limit of 300 requests per minute exceeded. Retry after 12 seconds."

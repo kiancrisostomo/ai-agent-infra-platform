@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package kairox.v1;
+
+option go_package = "github.com/kairox/kairox/proto/kairox/v1;kairoxv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+
+// ─────────────────────────────────────────────────────────────
+// Common types shared across Kairox services
+// ─────────────────────────────────────────────────────────────
+
+// Cursor-based pagination request parameters.
+message PaginationRequest {
+  // Opaque cursor from a previous response.
+  string cursor = 1;
+  // Maximum number of items to return (1-100).
+  int32 limit = 2;
+}
+
+// Cursor-based pagination response metadata.
+message PaginationResponse {
+  // Cursor for the next page. Empty if no more results.
+  string next_cursor = 1;
+  // Whether there are more results.
+  bool has_more = 2;
+  // Total count (optional, expensive to compute).
+  optional int64 total_count = 3;
+}
+
+// Token usage and cost tracking for a single operation or aggregate.
+message TokenUsage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 total_tokens = 3;
+  // Cost in USD (micro-dollars for precision: 1_000_000 = $1.00).
+  int64 cost_microdollars = 4;
+}
+
+// Tenant context, attached to every inter-service RPC.
+message TenantContext {
+  string tenant_id = 1;
+  string project_id = 2;
+  // Scopes from the authenticated API key.
+  repeated string scopes = 3;
+}
+
+// Standard error detail.
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+  // Field-level errors for validation failures.
+  repeated FieldError field_errors = 3;
+}
+
+message FieldError {
+  string field = 1;
+  string message = 2;
+}

@@ -1,0 +1,53 @@
+# ─────────────────────────────────────────────────────────────
+# Multi-Stage Go Service Dockerfile
+# ─────────────────────────────────────────────────────────────
+# Usage:
+#   docker build -f infra/docker/Dockerfile.go-service \
+#     --build-arg SERVICE=agent-runtime \
+#     -t kairox/agent-runtime:latest .
+# ─────────────────────────────────────────────────────────────
+
+# ── Stage 1: Build ──────────────────────────────────────────
+FROM golang:1.23-alpine AS builder
+
+ARG SERVICE
+ARG VERSION=dev
+ARG COMMIT=unknown
+
+RUN apk add --no-cache git ca-certificates tzdata
+
+WORKDIR /build
+
+# Cache dependency downloads
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+
+# Copy source
+COPY . .
+
+# Build the service binary with optimizations
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    -ldflags="-w -s -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+    -o /bin/service \
+    ./services/${SERVICE}/cmd/
+
+# ── Stage 2: Runtime ───────────────────────────────────────
+FROM gcr.io/distroless/static-debian12:nonroot
+
+LABEL org.opencontainers.image.source="https://github.com/kairox/kairox"
+LABEL org.opencontainers.image.description="Kairox service"
+LABEL org.opencontainers.image.licenses="MIT"
+
+# Import CA certs and timezone data from builder
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
+
+# Copy the binary
+COPY --from=builder /bin/service /bin/service
+
+# Run as non-root user (provided by distroless:nonroot)
+USER nonroot:nonroot
+
+EXPOSE 8080 9090
+
+ENTRYPOINT ["/bin/service"]
